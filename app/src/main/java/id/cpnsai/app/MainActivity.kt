@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
@@ -32,6 +33,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -57,6 +60,9 @@ private fun CpnsAiScreen() {
     val categories = listOf("SKD", "TWK", "TIU", "TKP", "SKB")
     var category by remember { mutableStateOf("SKD") }
     var question by remember { mutableStateOf("") }
+    var apiKey by remember { mutableStateOf(loadSavedApiKey(context)) }
+    var apiKeyVisible by remember { mutableStateOf(false) }
+    var keyStatus by remember { mutableStateOf("API Key disimpan terenkripsi di perangkat.") }
     var answer by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("Ambil foto soal atau pilih dari galeri.") }
     var busy by remember { mutableStateOf(false) }
@@ -123,14 +129,29 @@ private fun CpnsAiScreen() {
                 }
                 Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Pengaturan API OpenAI", fontWeight = FontWeight.SemiBold)
+                        OutlinedTextField(value = apiKey, onValueChange = { apiKey = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("API Key OpenAI") }, placeholder = { Text("sk-...") }, visualTransformation = if (apiKeyVisible) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { TextButton(onClick = { apiKeyVisible = !apiKeyVisible }) { Text(if (apiKeyVisible) "Sembunyikan" else "Lihat") } })
+                        Button(onClick = {
+                            try {
+                                saveApiKey(context, apiKey.trim())
+                                keyStatus = if (apiKey.isBlank()) "API Key dihapus dari perangkat." else "API Key berhasil disimpan secara terenkripsi."
+                            } catch (e: Exception) { keyStatus = "Gagal menyimpan API Key: ${e.localizedMessage ?: "coba lagi"}" }
+                        }, modifier = Modifier.fillMaxWidth()) { Text("Simpan API Key") }
+                        Text(keyStatus, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                        Text("API Key disimpan terenkripsi di perangkat dan digunakan untuk menghubungi OpenAI. Jangan bagikan kunci ini.", style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
+                    }
+                }
+                Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Teks soal", fontWeight = FontWeight.SemiBold)
                         OutlinedTextField(value = question, onValueChange = { question = it }, modifier = Modifier.fillMaxWidth(), minLines = 5, placeholder = { Text("Hasil OCR akan muncul di sini. Anda juga bisa mengetik soal...") })
                         Button(onClick = {
                             if (question.isBlank()) { status = "Masukkan soal terlebih dahulu."; return@Button }
+                            if (apiKey.isBlank()) { status = "Masukkan dan simpan API Key OpenAI terlebih dahulu."; return@Button }
                             busy = true; answer = ""; status = "AI sedang menganalisis soal..."
                             scope.launch {
                                 try {
-                                    answer = askBackend(category, question)
+                                    answer = askOpenAI(category, question, apiKey)
                                     status = "Pembahasan selesai."
                                 } catch (e: Exception) {
                                     status = "Gagal menghubungi AI: ${e.localizedMessage ?: "periksa koneksi dan URL backend"}"
@@ -157,14 +178,31 @@ private fun CpnsAiScreen() {
     }
 }
 
-private suspend fun askBackend(category: String, question: String): String = withContext(Dispatchers.IO) {
-    val payload = JSONObject().put("category", category).put("questionText", question)
+private fun loadSavedApiKey(context: android.content.Context): String = try {
+    val masterKey = MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+    val prefs = EncryptedSharedPreferences.create(context, "cpns_ai_secure", masterKey, EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV, EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
+    prefs.getString("openai_api_key", "").orEmpty()
+} catch (_: Exception) { "" }
+
+private fun saveApiKey(context: android.content.Context, key: String) {
+    val masterKey = MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+    val prefs = EncryptedSharedPreferences.create(context, "cpns_ai_secure", masterKey, EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV, EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
+    prefs.edit().putString("openai_api_key", key).apply()
+}
+
+private suspend fun askOpenAI(category: String, question: String, apiKey: String): String = withContext(Dispatchers.IO) {
+    val messages = org.json.JSONArray()
+        .put(JSONObject().put("role", "system").put("content", "Anda adalah tutor persiapan CPNS Indonesia. Berikan jawaban paling tepat, pembahasan langkah demi langkah, alasan opsi lain kurang tepat bila ada, dan tips cepat. Untuk TIU tampilkan langkah hitung/logika; TWK jelaskan konsep; TKP nilai opsi berdasarkan kompetensi ASN; SKB sesuaikan bidang. Jangan mengarang fakta atau regulasi."))
+        .put(JSONObject().put("role", "user").put("content", "Kategori: $category\nSoal:\n$question"))
+    val payload = JSONObject().put("model", "gpt-4o-mini").put("temperature", 0.2).put("messages", messages)
     val body = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-    val url = BuildConfig.BACKEND_URL.trimEnd('/') + "/api/solve"
-    val request = Request.Builder().url(url).post(body).build()
+    val request = Request.Builder().url("https://api.openai.com/v1/chat/completions").header("Authorization", "Bearer ${apiKey.trim()}").post(body).build()
     client.newCall(request).execute().use { response ->
-        val text = response.body?.string().orEmpty()
-        if (!response.isSuccessful) throw IllegalStateException("Server ${response.code}: ${text.take(300)}")
-        JSONObject(text).optString("answer", "Server tidak mengembalikan jawaban.")
+        val responseText = response.body?.string().orEmpty()
+        if (!response.isSuccessful) {
+            val message = try { JSONObject(responseText).getJSONObject("error").optString("message") } catch (_: Exception) { responseText.take(250) }
+            throw IllegalStateException("OpenAI ${response.code}: $message")
+        }
+        JSONObject(responseText).getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", "Jawaban tidak tersedia.")
     }
 }
