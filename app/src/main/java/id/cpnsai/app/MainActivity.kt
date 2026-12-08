@@ -17,6 +17,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -67,6 +69,7 @@ private fun CpnsAiScreen() {
     var status by remember { mutableStateOf("Ambil foto soal atau pilih dari galeri.") }
     var busy by remember { mutableStateOf(false) }
     var selectedImage by remember { mutableStateOf<Bitmap?>(null) }
+    var showAiSettings by remember { mutableStateOf(false) }
 
     fun processImage(bitmap: Bitmap) {
         selectedImage = bitmap
@@ -99,14 +102,48 @@ private fun CpnsAiScreen() {
 
     MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF174EA6), secondary = Color(0xFF0F766E))) {
         Scaffold(topBar = {
-            TopAppBar(title = {
-                Column {
-                    Text("CPNS AI", fontWeight = FontWeight.Bold)
-                    Text("Asisten belajar & pembahasan soal", style = MaterialTheme.typography.labelSmall)
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(if (showAiSettings) "Pengaturan AI" else "CPNS AI", fontWeight = FontWeight.Bold)
+                        Text(if (showAiSettings) "Kelola koneksi Google Gemini" else "Asisten belajar & pembahasan soal", style = MaterialTheme.typography.labelSmall)
+                    }
+                },
+                navigationIcon = {
+                    if (showAiSettings) IconButton(onClick = { showAiSettings = false }) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "Kembali")
+                    }
+                },
+                actions = {
+                    if (!showAiSettings) IconButton(onClick = { showAiSettings = true }) {
+                        Icon(Icons.Default.Settings, contentDescription = "Pengaturan AI")
+                    }
                 }
-            })
+            )
         }) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).background(Color(0xFFF5F7FB)).verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (showAiSettings) {
+                    Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Koneksi Google Gemini", fontWeight = FontWeight.Bold, color = Color(0xFF174EA6))
+                            Text("Masukkan Gemini API Key Anda untuk mengaktifkan analisis soal. Kunci disimpan terenkripsi hanya di perangkat ini.", style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
+                            OutlinedTextField(value = apiKey, onValueChange = { apiKey = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Gemini API Key") }, placeholder = { Text("Tempel API Key Gemini") }, visualTransformation = if (apiKeyVisible) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { TextButton(onClick = { apiKeyVisible = !apiKeyVisible }) { Text(if (apiKeyVisible) "Sembunyikan" else "Lihat") } })
+                            Button(onClick = {
+                                try {
+                                    saveApiKey(context, apiKey.trim())
+                                    keyStatus = if (apiKey.isBlank()) "API Key dihapus dari perangkat." else "API Key berhasil disimpan secara terenkripsi."
+                                } catch (e: Exception) { keyStatus = "Gagal menyimpan API Key: ${e.localizedMessage ?: "coba lagi"}" }
+                            }, modifier = Modifier.fillMaxWidth()) { Text("Simpan API Key Gemini") }
+                            OutlinedButton(onClick = {
+                                apiKey = ""
+                                saveApiKey(context, "")
+                                keyStatus = "API Key dihapus dari perangkat."
+                            }, modifier = Modifier.fillMaxWidth()) { Text("Hapus API Key") }
+                            Text(keyStatus, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                            Text("Dapatkan API Key melalui Google AI Studio. Jangan bagikan kunci ini kepada siapa pun.", style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
+                        }
+                    }
+                } else {
                 Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("Pilih kategori soal", fontWeight = FontWeight.SemiBold)
@@ -125,20 +162,6 @@ private fun CpnsAiScreen() {
                         }
                         if (selectedImage != null) Text("Gambar soal dipilih", color = Color(0xFF0F766E), style = MaterialTheme.typography.labelMedium)
                         Text(status, style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
-                    }
-                }
-                Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Pengaturan API Gemini", fontWeight = FontWeight.SemiBold)
-                        OutlinedTextField(value = apiKey, onValueChange = { apiKey = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("API Key Gemini") }, placeholder = { Text("Masukkan Gemini API Key") }, visualTransformation = if (apiKeyVisible) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { TextButton(onClick = { apiKeyVisible = !apiKeyVisible }) { Text(if (apiKeyVisible) "Sembunyikan" else "Lihat") } })
-                        Button(onClick = {
-                            try {
-                                saveApiKey(context, apiKey.trim())
-                                keyStatus = if (apiKey.isBlank()) "API Key dihapus dari perangkat." else "API Key berhasil disimpan secara terenkripsi."
-                            } catch (e: Exception) { keyStatus = "Gagal menyimpan API Key: ${e.localizedMessage ?: "coba lagi"}" }
-                        }, modifier = Modifier.fillMaxWidth()) { Text("Simpan API Key") }
-                        Text(keyStatus, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
-                        Text("API Key disimpan terenkripsi di perangkat dan digunakan untuk menghubungi Gemini. Jangan bagikan kunci ini.", style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
                     }
                 }
                 Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
@@ -173,6 +196,7 @@ private fun CpnsAiScreen() {
                     }
                 }
                 Text("Gunakan sebagai sarana latihan. Verifikasi kembali jawaban dan pembahasan.", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                }
             }
         }
     }
