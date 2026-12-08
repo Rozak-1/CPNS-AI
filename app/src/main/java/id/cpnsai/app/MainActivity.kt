@@ -1,0 +1,173 @@
+package id.cpnsai.app
+
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.os.Bundle
+import.provider.MediaStore
+import.util.Base64
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.TimeUnit
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { CpnsAiScreen() }
+    }
+}
+
+private val client = OkHttpClient.Builder().callTimeout(90, TimeUnit.SECONDS).build()
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CpnsAiScreen() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val categories = listOf("SKD", "TWK", "TIU", "TKP", "SKB")
+    var category by remember { mutableStateOf("SKD") }
+    var question by remember { mutableStateOf("") }
+    var answer by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("Ambil foto soal atau pilih dari galeri.") }
+    var busy by remember { mutableStateOf(false) }
+    var selectedImage by remember { mutableStateOf<Bitmap?>(null) }
+
+    fun processImage(bitmap: Bitmap) {
+        selectedImage = bitmap
+        busy = true
+        status = "Membaca teks pada gambar..."
+        scope.launch {
+            try {
+                val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                val result = withContext(Dispatchers.IO) {
+                    recognizer.process(InputImage.fromBitmap(bitmap, 0)).await()
+                }
+                question = result.text
+                status = if (question.isBlank()) "Teks belum terbaca. Silakan ketik soal secara manual." else "Soal berhasil dibaca. Periksa teks sebelum dikirim."
+            } catch (e: Exception) {
+                status = "Gagal membaca gambar: ${e.localizedMessage ?: "coba lagi"}"
+            } finally { busy = false }
+        }
+    }
+
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bmp ->
+        if (bmp != null) processImage(bmp)
+    }
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                val source = ImageDecoder.createSource(context.contentResolver, uri)
+                processImage(ImageDecoder.decodeBitmap(source))
+            } catch (e: Exception) { status = "Gagal membuka gambar: ${e.localizedMessage}" }
+        }
+    }
+
+    MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF174EA6), secondary = Color(0xFF0F766E))) {
+        Scaffold(topBar = {
+            TopAppBar(title = {
+                Column {
+                    Text("CPNS AI", fontWeight = FontWeight.Bold)
+                    Text("Asisten belajar & pembahasan soal", style = MaterialTheme.typography.labelSmall)
+                }
+            })
+        }) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding).background(Color(0xFFF5F7FB)).verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Pilih kategori soal", fontWeight = FontWeight.SemiBold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            categories.forEach { item ->
+                                FilterChip(selected = category == item, onClick = { category = item }, label = { Text(item) })
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(onClick = { camera.launch(null) }, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Default.CameraAlt, null); Spacer(Modifier.width(6.dp)); Text("Kamera")
+                            }
+                            OutlinedButton(onClick = { gallery.launch("image/*") }, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Default.Image, null); Spacer(Modifier.width(6.dp)); Text("Galeri")
+                            }
+                        }
+                        if (selectedImage != null) Text("Gambar soal dipilih", color = Color(0xFF0F766E), style = MaterialTheme.typography.labelMedium)
+                        Text(status, style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
+                    }
+                }
+                Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Teks soal", fontWeight = FontWeight.SemiBold)
+                        OutlinedTextField(value = question, onValueChange = { question = it }, modifier = Modifier.fillMaxWidth(), minLines = 5, placeholder = { Text("Hasil OCR akan muncul di sini. Anda juga bisa mengetik soal...") })
+                        Button(onClick = {
+                            if (question.isBlank()) { status = "Masukkan soal terlebih dahulu."; return@Button }
+                            busy = true; answer = ""; status = "AI sedang menganalisis soal..."
+                            scope.launch {
+                                try {
+                                    answer = askBackend(category, question)
+                                    status = "Pembahasan selesai."
+                                } catch (e: Exception) {
+                                    status = "Gagal menghubungi AI: ${e.localizedMessage ?: "periksa koneksi dan URL backend"}"
+                                } finally { busy = false }
+                            }
+                        }, enabled = !busy && question.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                            if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                            else { Icon(Icons.Default.Send, null); Spacer(Modifier.width(8.dp)); Text("Analisis dengan AI") }
+                        }
+                    }
+                }
+                if (answer.isNotBlank()) {
+                    Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text("Jawaban & pembahasan", fontWeight = FontWeight.Bold, color = Color(0xFF174EA6))
+                            Spacer(Modifier.height(10.dp))
+                            Text(answer, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+                Text("Gunakan sebagai sarana latihan. Verifikasi kembali jawaban dan pembahasan.", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+            }
+        }
+    }
+}
+
+private suspend fun askBackend(category: String, question: String): String = withContext(Dispatchers.IO) {
+    val payload = JSONObject().put("category", category).put("questionText", question)
+    val body = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+    val url = BuildConfig.BACKEND_URL.trimEnd('/') + "/api/solve"
+    val request = Request.Builder().url(url).post(body).build()
+    client.newCall(request).execute().use { response ->
+        val text = response.body?.string().orEmpty()
+        if (!response.isSuccessful) throw IllegalStateException("Server ${response.code}: ${text.take(300)}")
+        JSONObject(text).optString("answer", "Server tidak mengembalikan jawaban.")
+    }
+}
