@@ -32,6 +32,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.google.mlkit.vision.common.InputImage
+import com.canhub.cropper.CropImageContract
+import com.canhub.cropper.CropImageContractOptions
+import com.canhub.cropper.CropImageOptions
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.Dispatchers
@@ -107,11 +110,24 @@ private fun CpnsAiScreen() {
             } catch (e: Exception) { status = "Gagal memuat foto: ${e.localizedMessage}" }
         }
     }
+    val cropGalleryImage = rememberLauncherForActivityResult(CropImageContract()) { result ->
+        if (result.isSuccessful) {
+            val croppedUri = result.uriContent
+            if (croppedUri != null) {
+                try {
+                    val bitmap = context.contentResolver.openInputStream(croppedUri)?.use { BitmapFactory.decodeStream(it) }
+                    if (bitmap != null) processImage(bitmap) else status = "Hasil crop tidak dapat dibuka. Pilih gambar lagi."
+                } catch (e: Exception) { status = "Gagal memuat hasil crop: ${e.localizedMessage ?: "coba lagi"}" }
+            } else status = "Hasil crop kosong. Silakan pilih gambar lagi."
+        } else {
+            val error = result.error
+            status = if (error != null) "Crop gambar gagal: ${error.localizedMessage ?: "coba lagi"}" else "Crop gambar dibatalkan."
+        }
+    }
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
-            try {
-                processImage(MediaStore.Images.Media.getBitmap(context.contentResolver, uri))
-            } catch (e: Exception) { status = "Gagal membuka gambar: ${e.localizedMessage}" }
+            status = "Atur area soal yang ingin dipindai..."
+            cropGalleryImage.launch(CropImageContractOptions(uri, CropImageOptions()))
         }
     }
 
