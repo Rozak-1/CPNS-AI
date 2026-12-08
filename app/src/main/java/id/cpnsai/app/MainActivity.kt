@@ -101,15 +101,6 @@ private fun CpnsAiScreen() {
     }
 
     var cameraUri by remember { mutableStateOf<Uri?>(null) }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
-        if (success) {
-            val uri = cameraUri
-            if (uri != null) try {
-                val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-                if (bitmap != null) processImage(bitmap) else status = "Foto tidak dapat dibuka. Ulangi pemotretan."
-            } catch (e: Exception) { status = "Gagal memuat foto: ${e.localizedMessage}" }
-        }
-    }
     val cropGalleryImage = rememberLauncherForActivityResult(CropImageContract()) { result ->
         if (result.isSuccessful) {
             val croppedUri = result.uriContent
@@ -122,6 +113,15 @@ private fun CpnsAiScreen() {
         } else {
             val error = result.error
             status = if (error != null) "Crop gambar gagal: ${error.localizedMessage ?: "coba lagi"}" else "Crop gambar dibatalkan."
+        }
+    }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        if (success) {
+            val uri = cameraUri
+            if (uri != null) try {
+                val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                if (bitmap != null) processImage(bitmap) else status = "Foto tidak dapat dibuka. Ulangi pemotretan."
+            } catch (e: Exception) { status = "Gagal memuat foto: ${e.localizedMessage}" }
         }
     }
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
