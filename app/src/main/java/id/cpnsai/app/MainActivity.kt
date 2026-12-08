@@ -130,7 +130,7 @@ private fun CpnsAiScreen() {
                 Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Pengaturan API Gemini", fontWeight = FontWeight.SemiBold)
-                        OutlinedTextField(value = apiKey, onValueChange = { apiKey = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("API Key Gemini") }, placeholder = { Text("sk-...") }, visualTransformation = if (apiKeyVisible) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { TextButton(onClick = { apiKeyVisible = !apiKeyVisible }) { Text(if (apiKeyVisible) "Sembunyikan" else "Lihat") } })
+                        OutlinedTextField(value = apiKey, onValueChange = { apiKey = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("API Key Gemini") }, placeholder = { Text("Masukkan Gemini API Key") }, visualTransformation = if (apiKeyVisible) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { TextButton(onClick = { apiKeyVisible = !apiKeyVisible }) { Text(if (apiKeyVisible) "Sembunyikan" else "Lihat") } })
                         Button(onClick = {
                             try {
                                 saveApiKey(context, apiKey.trim())
@@ -154,7 +154,7 @@ private fun CpnsAiScreen() {
                                     answer = askGemini(category, question, apiKey)
                                     status = "Pembahasan selesai."
                                 } catch (e: Exception) {
-                                    status = "Gagal menghubungi AI: ${e.localizedMessage ?: "periksa koneksi dan URL backend"}"
+                                    status = "Gagal menghubungi AI: ${e.localizedMessage ?: "periksa koneksi dan API Key Gemini"}"
                                 } finally { busy = false }
                             }
                         }, enabled = !busy && question.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
