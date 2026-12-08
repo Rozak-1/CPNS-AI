@@ -11,16 +11,16 @@ Aplikasi Android untuk latihan soal CPNS dengan kamera, unggah foto dari galeri,
 
 ## Struktur
 - `app/`: aplikasi Android Kotlin + Jetpack Compose.
-- `backend/`: API Node.js untuk mengakses AI tanpa menyimpan API key di APK.
+- `backend/`: API Node.js untuk mengakses AI tanpa menyimpan API Key di APK.
 - `.github/workflows/android-build.yml`: workflow build APK.
 
 ## Konfigurasi backend
 1. Deploy folder `backend/` ke layanan hosting Node.js.
-2. Atur `OPENAI_API_KEY` pada environment hosting. Opsional: `OPENAI_MODEL` (default `gpt-4o-mini`) dan `PORT` (default `3000`).
+2. Atur `GEMINI_API_KEY` pada environment hosting. Opsional: `GEMINI_MODEL` (default `gemini-3.5-flash`) dan `PORT` (default `3000`).
 3. Jalankan `npm install` dan `npm start`.
 4. Ganti `BACKEND_URL` di `app/build.gradle.kts` dengan URL HTTPS backend yang aktif.
 
-Jangan pernah commit API key ke repository atau memasukkannya langsung ke APK.
+Jangan pernah commit API Key ke repository atau memasukkannya langsung ke APK.
 
 ## Build APK
 Buka tab **Actions** di GitHub, pilih workflow **Android APK Build**, lalu unduh artifact **CPNS-AI-debug-APK** setelah proses build berhasil. Build juga dapat dijalankan melalui **Run workflow**.
