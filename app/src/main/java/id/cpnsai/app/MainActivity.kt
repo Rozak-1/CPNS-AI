@@ -43,6 +43,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import android.util.Base64
 import java.util.concurrent.TimeUnit
 
 class MainActivity : ComponentActivity() {
@@ -59,8 +60,6 @@ private val client = OkHttpClient.Builder().callTimeout(90, TimeUnit.SECONDS).bu
 private fun CpnsAiScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val categories = listOf("SKD", "TWK", "TIU", "TKP", "SKB")
-    var category by remember { mutableStateOf("SKD") }
     var question by remember { mutableStateOf("") }
     var apiKey by remember { mutableStateOf(loadSavedApiKey(context)) }
     var apiKeyVisible by remember { mutableStateOf(false) }
@@ -146,12 +145,8 @@ private fun CpnsAiScreen() {
                 } else {
                 Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Pilih kategori soal", fontWeight = FontWeight.SemiBold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                            categories.forEach { item ->
-                                FilterChip(selected = category == item, onClick = { category = item }, label = { Text(item) })
-                            }
-                        }
+                        Text("Pemindai Soal", fontWeight = FontWeight.Bold, color = Color(0xFF174EA6), style = MaterialTheme.typography.titleLarge)
+                        Text("Pindai soal dengan kamera atau unggah gambar dari galeri. OCR membaca teks dan Gemini memeriksa gambar untuk menghasilkan pembahasan.", style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                             Button(onClick = { camera.launch(null) }, modifier = Modifier.weight(1f)) {
                                 Icon(Icons.Default.CameraAlt, null); Spacer(Modifier.width(6.dp)); Text("Kamera")
@@ -166,7 +161,7 @@ private fun CpnsAiScreen() {
                 }
                 Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Teks soal", fontWeight = FontWeight.SemiBold)
+                        Text("Hasil OCR · Teks soal", fontWeight = FontWeight.SemiBold)
                         OutlinedTextField(value = question, onValueChange = { question = it }, modifier = Modifier.fillMaxWidth(), minLines = 5, placeholder = { Text("Hasil OCR akan muncul di sini. Anda juga bisa mengetik soal...") })
                         Button(onClick = {
                             if (question.isBlank()) { status = "Masukkan soal terlebih dahulu."; return@Button }
@@ -174,7 +169,7 @@ private fun CpnsAiScreen() {
                             busy = true; answer = ""; status = "AI sedang menganalisis soal..."
                             scope.launch {
                                 try {
-                                    answer = askGemini(category, question, apiKey)
+                                    answer = askGemini(question, apiKey, selectedImage)
                                     status = "Pembahasan selesai."
                                 } catch (e: Exception) {
                                     status = "Gagal menghubungi AI: ${e.localizedMessage ?: "periksa koneksi dan API Key Gemini"}"
@@ -182,14 +177,14 @@ private fun CpnsAiScreen() {
                             }
                         }, enabled = !busy && question.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
                             if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
-                            else { Icon(Icons.Default.Send, null); Spacer(Modifier.width(8.dp)); Text("Analisis dengan AI") }
+                            else { Icon(Icons.Default.Send, null); Spacer(Modifier.width(8.dp)); Text("Pindai & jawab dengan Gemini") }
                         }
                     }
                 }
                 if (answer.isNotBlank()) {
                     Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
                         Column(Modifier.padding(16.dp)) {
-                            Text("Jawaban & pembahasan", fontWeight = FontWeight.Bold, color = Color(0xFF174EA6))
+                            Text("Hasil pemindaian & pembahasan Gemini", fontWeight = FontWeight.Bold, color = Color(0xFF174EA6))
                             Spacer(Modifier.height(10.dp))
                             Text(answer, style = MaterialTheme.typography.bodyMedium)
                         }
@@ -214,18 +209,24 @@ private fun saveApiKey(context: android.content.Context, key: String) {
     prefs.edit().putString("gemini_api_key", key).apply()
 }
 
-private suspend fun askGemini(category: String, question: String, apiKey: String): String = withContext(Dispatchers.IO) {
-    val systemPrompt = "Anda adalah tutor persiapan CPNS Indonesia. Berikan jawaban paling tepat, pembahasan langkah demi langkah, alasan opsi lain kurang tepat bila ada, dan tips cepat. Untuk TIU tampilkan langkah hitung/logika; TWK jelaskan konsep; TKP nilai opsi berdasarkan kompetensi ASN; SKB sesuaikan bidang. Jangan mengarang fakta atau regulasi."
-    val userPrompt = "Kategori: $category\\nSoal:\\n$question"
+private suspend fun askGemini(question: String, apiKey: String, bitmap: Bitmap?): String = withContext(Dispatchers.IO) {
+    val systemPrompt = "Anda adalah pemindai dan tutor soal yang teliti. Baca soal dari gambar dan teks OCR, lalu jawab dengan format rapi dan terstruktur dalam Bahasa Indonesia. Gunakan bagian: 1. SOAL TERBACA, 2. JAWABAN PALING TEPAT, 3. PEMBAHASAN LANGKAH DEMI LANGKAH, 4. ANALISIS PILIHAN JAWABAN (jika pilihan tersedia), 5. TIPS CEPAT. Untuk soal hitungan tampilkan rumus dan proses hitung. Jika gambar buram atau informasi tidak cukup, nyatakan dengan jujur dan jangan menebak. Jangan mengarang fakta atau regulasi."
+    val userPrompt = "Pindai gambar soal terlampir jika tersedia dan cocokkan dengan hasil OCR berikut. Perbaiki kesalahan OCR berdasarkan gambar.\\n\\nHASIL OCR:\\n$question"
+    val userParts = org.json.JSONArray().put(JSONObject().put("text", userPrompt))
+    if (bitmap != null) {
+        val imageBytes = ByteArrayOutputStream().use { stream ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 88, stream)
+            stream.toByteArray()
+        }
+        userParts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", Base64.encodeToString(imageBytes, Base64.NO_WRAP))))
+    }
     val payload = JSONObject()
         .put("systemInstruction", JSONObject().put("parts", org.json.JSONArray().put(JSONObject().put("text", systemPrompt))))
-        .put("contents", org.json.JSONArray().put(
-            JSONObject().put("role", "user").put("parts", org.json.JSONArray().put(JSONObject().put("text", userPrompt)))
-        ))
+        .put("contents", org.json.JSONArray().put(JSONObject().put("role", "user").put("parts", userParts)))
         .put("generationConfig", JSONObject().put("temperature", 0.2).put("maxOutputTokens", 4096))
     val body = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
     val request = Request.Builder()
-        .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent")
+        .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent")
         .header("x-goog-api-key", apiKey.trim())
         .post(body)
         .build()
