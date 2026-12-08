@@ -1,11 +1,9 @@
 package id.cpnsai.app
 
 import android.graphics.Bitmap
-import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Bundle
-import.provider.MediaStore
-import.util.Base64
+import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -88,8 +86,7 @@ private fun CpnsAiScreen() {
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
             try {
-                val source = ImageDecoder.createSource(context.contentResolver, uri)
-                processImage(ImageDecoder.decodeBitmap(source))
+                processImage(MediaStore.Images.Media.getBitmap(context.contentResolver, uri))
             } catch (e: Exception) { status = "Gagal membuka gambar: ${e.localizedMessage}" }
         }
     }
