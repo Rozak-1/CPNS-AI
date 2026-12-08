@@ -164,14 +164,15 @@ private fun CpnsAiScreen() {
                         Text("Pemindai Soal", fontWeight = FontWeight.Bold, color = Color(0xFF174EA6), style = MaterialTheme.typography.titleLarge)
                         Text("Pindai soal dengan kamera atau unggah gambar dari galeri. OCR membaca teks dan Gemini memeriksa gambar untuk menghasilkan pembahasan.", style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                            Button(onClick = { {
+                            Button(onClick = {
                                 try {
                                     val dir = File(context.cacheDir, "camera").apply { mkdirs() }
                                     val photo = File.createTempFile("cpns_scan_", ".jpg", dir)
-                                    cameraUri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", photo)
-                                    camera.launch(cameraUri)
+                                    val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", photo)
+                                    cameraUri = uri
+                                    camera.launch(uri)
                                 } catch (e: Exception) { status = "Kamera gagal dibuka: ${e.localizedMessage}" }
-                            } }, modifier = Modifier.weight(1f)) {
+                            }, modifier = Modifier.weight(1f)) {
                                 Icon(Icons.Default.CameraAlt, null); Spacer(Modifier.width(6.dp)); Text("Kamera")
                             }
                             OutlinedButton(onClick = { gallery.launch("image/*") }, modifier = Modifier.weight(1f)) {
