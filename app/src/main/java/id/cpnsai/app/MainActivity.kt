@@ -1,6 +1,9 @@
 package id.cpnsai.app
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.core.content.FileProvider
+import java.io.File
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
@@ -73,23 +76,36 @@ private fun CpnsAiScreen() {
     fun processImage(bitmap: Bitmap) {
         selectedImage = bitmap
         busy = true
-        status = "Membaca teks pada gambar..."
+        answer = ""
+        status = "Membaca teks dari foto resolusi penuh..."
         scope.launch {
             try {
                 val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
                 val result = withContext(Dispatchers.IO) {
                     recognizer.process(InputImage.fromBitmap(bitmap, 0)).await()
                 }
-                question = result.text
-                status = if (question.isBlank()) "Teks belum terbaca. Silakan ketik soal secara manual." else "Soal berhasil dibaca. Periksa teks sebelum dikirim."
+                question = result.textBlocks
+                    .sortedWith(compareBy({ it.boundingBox?.top ?: 0 }, { it.boundingBox?.left ?: 0 }))
+                    .joinToString("\n\n") { block ->
+                        block.lines.sortedBy { it.boundingBox?.top ?: 0 }
+                            .joinToString("\n") { line -> line.text }
+                    }.trim()
+                status = if (question.isBlank()) "Teks belum terbaca. Foto lebih dekat, terang, dan tidak miring." else "OCR selesai. Gemini akan mencocokkan teks dengan foto asli."
             } catch (e: Exception) {
                 status = "Gagal membaca gambar: ${e.localizedMessage ?: "coba lagi"}"
             } finally { busy = false }
         }
     }
 
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bmp ->
-        if (bmp != null) processImage(bmp)
+    var cameraUri by remember { mutableStateOf<Uri?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        if (success) {
+            val uri = cameraUri
+            if (uri != null) try {
+                val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                if (bitmap != null) processImage(bitmap) else status = "Foto tidak dapat dibuka. Ulangi pemotretan."
+            } catch (e: Exception) { status = "Gagal memuat foto: ${e.localizedMessage}" }
+        }
     }
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
@@ -148,7 +164,14 @@ private fun CpnsAiScreen() {
                         Text("Pemindai Soal", fontWeight = FontWeight.Bold, color = Color(0xFF174EA6), style = MaterialTheme.typography.titleLarge)
                         Text("Pindai soal dengan kamera atau unggah gambar dari galeri. OCR membaca teks dan Gemini memeriksa gambar untuk menghasilkan pembahasan.", style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                            Button(onClick = { camera.launch(null) }, modifier = Modifier.weight(1f)) {
+                            Button(onClick = { {
+                                try {
+                                    val dir = File(context.cacheDir, "camera").apply { mkdirs() }
+                                    val photo = File.createTempFile("cpns_scan_", ".jpg", dir)
+                                    cameraUri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", photo)
+                                    camera.launch(cameraUri)
+                                } catch (e: Exception) { status = "Kamera gagal dibuka: ${e.localizedMessage}" }
+                            } }, modifier = Modifier.weight(1f)) {
                                 Icon(Icons.Default.CameraAlt, null); Spacer(Modifier.width(6.dp)); Text("Kamera")
                             }
                             OutlinedButton(onClick = { gallery.launch("image/*") }, modifier = Modifier.weight(1f)) {
@@ -211,7 +234,7 @@ private fun saveApiKey(context: android.content.Context, key: String) {
 
 private suspend fun askGemini(question: String, apiKey: String, bitmap: Bitmap?): String = withContext(Dispatchers.IO) {
     val systemPrompt = "Anda adalah pemindai dan tutor soal yang teliti. Baca soal dari gambar dan teks OCR, lalu jawab dengan format rapi dan terstruktur dalam Bahasa Indonesia. Gunakan bagian: 1. SOAL TERBACA, 2. JAWABAN PALING TEPAT, 3. PEMBAHASAN LANGKAH DEMI LANGKAH, 4. ANALISIS PILIHAN JAWABAN (jika pilihan tersedia), 5. TIPS CEPAT. Untuk soal hitungan tampilkan rumus dan proses hitung. Jika gambar buram atau informasi tidak cukup, nyatakan dengan jujur dan jangan menebak. Jangan mengarang fakta atau regulasi."
-    val userPrompt = "Pindai gambar soal terlampir jika tersedia dan cocokkan dengan hasil OCR berikut. Perbaiki kesalahan OCR berdasarkan gambar.\\n\\nHASIL OCR:\\n$question"
+    val userPrompt = "Baca gambar soal asli dengan teliti. Jadikan gambar sebagai sumber utama, bukan teks OCR. Cocokkan angka, simbol, tanda baca, dan pilihan jawaban. Koreksi OCR berdasarkan gambar. Jika bagian tidak terbaca, tulis [tidak terbaca], jangan menebak.\n\nHASIL OCR AWAL:\n$question"
     val userParts = org.json.JSONArray().put(JSONObject().put("text", userPrompt))
     if (bitmap != null) {
         val imageBytes = ByteArrayOutputStream().use { stream ->
