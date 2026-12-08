@@ -129,8 +129,8 @@ private fun CpnsAiScreen() {
                 }
                 Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Pengaturan API OpenAI", fontWeight = FontWeight.SemiBold)
-                        OutlinedTextField(value = apiKey, onValueChange = { apiKey = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("API Key OpenAI") }, placeholder = { Text("sk-...") }, visualTransformation = if (apiKeyVisible) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { TextButton(onClick = { apiKeyVisible = !apiKeyVisible }) { Text(if (apiKeyVisible) "Sembunyikan" else "Lihat") } })
+                        Text("Pengaturan API Gemini", fontWeight = FontWeight.SemiBold)
+                        OutlinedTextField(value = apiKey, onValueChange = { apiKey = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("API Key Gemini") }, placeholder = { Text("sk-...") }, visualTransformation = if (apiKeyVisible) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = { TextButton(onClick = { apiKeyVisible = !apiKeyVisible }) { Text(if (apiKeyVisible) "Sembunyikan" else "Lihat") } })
                         Button(onClick = {
                             try {
                                 saveApiKey(context, apiKey.trim())
@@ -138,7 +138,7 @@ private fun CpnsAiScreen() {
                             } catch (e: Exception) { keyStatus = "Gagal menyimpan API Key: ${e.localizedMessage ?: "coba lagi"}" }
                         }, modifier = Modifier.fillMaxWidth()) { Text("Simpan API Key") }
                         Text(keyStatus, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
-                        Text("API Key disimpan terenkripsi di perangkat dan digunakan untuk menghubungi OpenAI. Jangan bagikan kunci ini.", style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
+                        Text("API Key disimpan terenkripsi di perangkat dan digunakan untuk menghubungi Gemini. Jangan bagikan kunci ini.", style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
                     }
                 }
                 Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
@@ -147,11 +147,11 @@ private fun CpnsAiScreen() {
                         OutlinedTextField(value = question, onValueChange = { question = it }, modifier = Modifier.fillMaxWidth(), minLines = 5, placeholder = { Text("Hasil OCR akan muncul di sini. Anda juga bisa mengetik soal...") })
                         Button(onClick = {
                             if (question.isBlank()) { status = "Masukkan soal terlebih dahulu."; return@Button }
-                            if (apiKey.isBlank()) { status = "Masukkan dan simpan API Key OpenAI terlebih dahulu."; return@Button }
+                            if (apiKey.isBlank()) { status = "Masukkan dan simpan API Key Gemini terlebih dahulu."; return@Button }
                             busy = true; answer = ""; status = "AI sedang menganalisis soal..."
                             scope.launch {
                                 try {
-                                    answer = askOpenAI(category, question, apiKey)
+                                    answer = askGemini(category, question, apiKey)
                                     status = "Pembahasan selesai."
                                 } catch (e: Exception) {
                                     status = "Gagal menghubungi AI: ${e.localizedMessage ?: "periksa koneksi dan URL backend"}"
@@ -181,28 +181,47 @@ private fun CpnsAiScreen() {
 private fun loadSavedApiKey(context: android.content.Context): String = try {
     val masterKey = MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
     val prefs = EncryptedSharedPreferences.create(context, "cpns_ai_secure", masterKey, EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV, EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
-    prefs.getString("openai_api_key", "").orEmpty()
+    prefs.getString("gemini_api_key", "").orEmpty()
 } catch (_: Exception) { "" }
 
 private fun saveApiKey(context: android.content.Context, key: String) {
     val masterKey = MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
     val prefs = EncryptedSharedPreferences.create(context, "cpns_ai_secure", masterKey, EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV, EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
-    prefs.edit().putString("openai_api_key", key).apply()
+    prefs.edit().putString("gemini_api_key", key).apply()
 }
 
-private suspend fun askOpenAI(category: String, question: String, apiKey: String): String = withContext(Dispatchers.IO) {
-    val messages = org.json.JSONArray()
-        .put(JSONObject().put("role", "system").put("content", "Anda adalah tutor persiapan CPNS Indonesia. Berikan jawaban paling tepat, pembahasan langkah demi langkah, alasan opsi lain kurang tepat bila ada, dan tips cepat. Untuk TIU tampilkan langkah hitung/logika; TWK jelaskan konsep; TKP nilai opsi berdasarkan kompetensi ASN; SKB sesuaikan bidang. Jangan mengarang fakta atau regulasi."))
-        .put(JSONObject().put("role", "user").put("content", "Kategori: $category\nSoal:\n$question"))
-    val payload = JSONObject().put("model", "gpt-4o-mini").put("temperature", 0.2).put("messages", messages)
+private suspend fun askGemini(category: String, question: String, apiKey: String): String = withContext(Dispatchers.IO) {
+    val systemPrompt = "Anda adalah tutor persiapan CPNS Indonesia. Berikan jawaban paling tepat, pembahasan langkah demi langkah, alasan opsi lain kurang tepat bila ada, dan tips cepat. Untuk TIU tampilkan langkah hitung/logika; TWK jelaskan konsep; TKP nilai opsi berdasarkan kompetensi ASN; SKB sesuaikan bidang. Jangan mengarang fakta atau regulasi."
+    val userPrompt = "Kategori: $category\\nSoal:\\n$question"
+    val payload = JSONObject()
+        .put("systemInstruction", JSONObject().put("parts", org.json.JSONArray().put(JSONObject().put("text", systemPrompt))))
+        .put("contents", org.json.JSONArray().put(
+            JSONObject().put("role", "user").put("parts", org.json.JSONArray().put(JSONObject().put("text", userPrompt)))
+        ))
+        .put("generationConfig", JSONObject().put("temperature", 0.2).put("maxOutputTokens", 4096))
     val body = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-    val request = Request.Builder().url("https://api.openai.com/v1/chat/completions").header("Authorization", "Bearer ${apiKey.trim()}").post(body).build()
+    val request = Request.Builder()
+        .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent")
+        .header("x-goog-api-key", apiKey.trim())
+        .post(body)
+        .build()
     client.newCall(request).execute().use { response ->
         val responseText = response.body?.string().orEmpty()
         if (!response.isSuccessful) {
             val message = try { JSONObject(responseText).getJSONObject("error").optString("message") } catch (_: Exception) { responseText.take(250) }
-            throw IllegalStateException("OpenAI ${response.code}: $message")
+            throw IllegalStateException("Gemini ${response.code}: $message")
         }
-        JSONObject(responseText).getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", "Jawaban tidak tersedia.")
+        val json = JSONObject(responseText)
+        val candidates = json.optJSONArray("candidates")
+            ?: throw IllegalStateException("Gemini tidak mengembalikan kandidat jawaban.")
+        if (candidates.length() == 0) throw IllegalStateException("Gemini tidak menghasilkan jawaban. Coba ubah soal.")
+        val parts = candidates.getJSONObject(0).getJSONObject("content").getJSONArray("parts")
+        val output = buildString {
+            for (i in 0 until parts.length()) {
+                val part = parts.optJSONObject(i)
+                if (part != null) append(part.optString("text", ""))
+            }
+        }.trim()
+        output.ifBlank { "Jawaban tidak tersedia. Silakan coba lagi." }
     }
 }
